@@ -108,7 +108,7 @@ struct SimpleTile {
     store: OutputStore,
 }
 
-#[derive(Debug, new)]
+#[derive(Debug)]
 struct LocDependent {
     spec: usize,
     ker_spec: usize,
