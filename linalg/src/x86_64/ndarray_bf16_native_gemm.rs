@@ -279,7 +279,7 @@ mod bf16_tolerance {
                         b: crate::mmm::AsInputValue::Borrowed(&*pb),
                         packing: 1,
                     },
-                    FusedSpec::Store(mmm.c_view(Some(1), Some(0)).wrap(&c.view_mut())),
+                    FusedSpec::Store(mmm.c_view(Some(1), Some(0)).wrap(&mut c.view_mut())),
                 ],
             )
             .unwrap();
