@@ -196,10 +196,10 @@ impl WinogradF16Conv {
             .filter(|(mmm, _, extractor)| extractor.is_none() && mmm.nr() == LANES)
             .collect();
         crate::frame::mmm::retain_best(&mut candidates);
-        Ok(candidates
+        candidates
             .into_iter()
             .find_map(attempt)
-            .context("No 8-wide plain f16 matrix multiplication kernel")?)
+            .context("No 8-wide plain f16 matrix multiplication kernel")
     }
 
     /// Whether a convolution of these channel counts and geometry has a kernel to run on.
@@ -797,10 +797,10 @@ mod tests {
         let geo = Geometry { in_h: 2, in_w: 2048, pad_h: 0, pad_w: 0, out_h: 0, out_w: 2046 };
         assert!(!WinogradF16Conv::supported((32, 32), &geo));
         let kernel = vec![0f32; 32 * 32 * 9];
-        assert!(WinogradF16Conv::new(&kernel, &vec![0f32; 32], (32, 32), geo, 1 << 20).is_err());
+        assert!(WinogradF16Conv::new(&kernel, &[0f32; 32], (32, 32), geo, 1 << 20).is_err());
         let geo = Geometry { in_h: 2048, in_w: 2, out_h: 2046, out_w: 0, ..geo };
         assert!(!WinogradF16Conv::supported((32, 32), &geo));
-        assert!(WinogradF16Conv::new(&kernel, &vec![0f32; 32], (32, 32), geo, 1 << 20).is_err());
+        assert!(WinogradF16Conv::new(&kernel, &[0f32; 32], (32, 32), geo, 1 << 20).is_err());
     }
 
     #[test]
@@ -810,7 +810,7 @@ mod tests {
             return;
         }
         let kernel = vec![40000f32; 16 * 16 * 9];
-        assert!(WinogradF16Conv::new(&kernel, &vec![0f32; 16], (16, 16), geo, 1 << 20).is_err());
+        assert!(WinogradF16Conv::new(&kernel, &[0f32; 16], (16, 16), geo, 1 << 20).is_err());
     }
 
     #[test]

@@ -4,8 +4,11 @@
 #![allow(clippy::excessive_precision)]
 #![allow(clippy::approx_constant)]
 #![allow(clippy::manual_is_multiple_of)]
+#![allow(clippy::chunks_exact_to_as_chunks)]
+#![allow(clippy::needless_range_loop)]
 #![allow(unexpected_cfgs)]
 #![allow(unused_macros)]
+#[cfg(test)]
 #[macro_use]
 extern crate derive_new;
 extern crate lazy_static;

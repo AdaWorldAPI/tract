@@ -1665,7 +1665,7 @@ fn unpadded_planes_alias(
         return min > 0 && channels >= min;
     }
     let way_span = cache.l1_data / cache.l1_data_ways;
-    let shared_alignment = (plane_bytes & plane_bytes.wrapping_neg()).min(way_span).max(4096);
+    let shared_alignment = plane_bytes.isolate_lowest_one().min(way_span).max(4096);
     channels >= cache.l2 / shared_alignment
 }
 

@@ -1600,6 +1600,7 @@ pub(crate) fn one_input_is_uniform(
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
 
