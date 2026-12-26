@@ -34,7 +34,7 @@ fn gemm_f32(c: &mut Criterion) {
                                     b: AsInputValue::Borrowed(&*pb),
                                     packing: 0,
                                 },
-                                FusedSpec::Store(mmm.c_view(Some(1), Some(0)).wrap(&cc.view_mut())),
+                                FusedSpec::Store(mmm.c_view(Some(1), Some(0)).wrap(&mut cc.view_mut())),
                             ],
                         )
                         .unwrap()
