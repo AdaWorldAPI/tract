@@ -103,7 +103,9 @@ fn gap_decomposition(c: &mut Criterion) {
                                     b: AsInputValue::Borrowed(&*pb),
                                     packing: 0,
                                 },
-                                FusedSpec::Store(mmm.c_view(Some(1), Some(0)).wrap(&mut cc.view_mut())),
+                                FusedSpec::Store(
+                                    mmm.c_view(Some(1), Some(0)).wrap(&mut cc.view_mut()),
+                                ),
                             ],
                         )
                         .unwrap()
@@ -204,7 +206,9 @@ fn gap_decomposition(c: &mut Criterion) {
                                     b: AsInputValue::Borrowed(&*pb),
                                     packing: 0,
                                 },
-                                FusedSpec::Store(mmm.c_view(Some(1), Some(0)).wrap(&mut cc.view_mut())),
+                                FusedSpec::Store(
+                                    mmm.c_view(Some(1), Some(0)).wrap(&mut cc.view_mut()),
+                                ),
                             ],
                         )
                         .unwrap()
@@ -237,7 +241,9 @@ fn gap_decomposition(c: &mut Criterion) {
                                     b: AsInputValue::Borrowed(&*pb),
                                     packing: 1,
                                 },
-                                FusedSpec::Store(mmm.c_view(Some(1), Some(0)).wrap(&mut cc.view_mut())),
+                                FusedSpec::Store(
+                                    mmm.c_view(Some(1), Some(0)).wrap(&mut cc.view_mut()),
+                                ),
                             ],
                         )
                         .unwrap()
@@ -272,7 +278,9 @@ fn gap_decomposition(c: &mut Criterion) {
                                     b: AsInputValue::Borrowed(&*pb),
                                     packing: 1,
                                 },
-                                FusedSpec::Store(mmm.c_view(Some(1), Some(0)).wrap(&mut cc.view_mut())),
+                                FusedSpec::Store(
+                                    mmm.c_view(Some(1), Some(0)).wrap(&mut cc.view_mut()),
+                                ),
                             ],
                         )
                         .unwrap();
