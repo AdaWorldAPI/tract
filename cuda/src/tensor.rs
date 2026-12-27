@@ -306,6 +306,7 @@ impl OwnedDeviceTensor for CudaTensor {
                 let mut blob =
                     unsafe { Blob::new_for_size_and_align(self.buffer.len(), vector_size()) };
                 stream.memcpy_dtoh(&self.buffer.inner, blob.as_bytes_mut())?;
+                stream.synchronize()?;
                 let bqf = if let Some(bqf) = of.downcast_ref::<BlockQuantFact>() {
                     (*bqf).clone()
                 } else if let Some(ggml_q8_1) = of.downcast_ref::<GgmlQuantQ81Fact>() {
@@ -320,7 +321,10 @@ impl OwnedDeviceTensor for CudaTensor {
                     .into_tensor_with_shape(self.datum_type, &self.shape)
             } else {
                 let mut tensor = unsafe { Tensor::uninitialized_dt(self.datum_type, &self.shape)? };
-                stream.memcpy_dtoh(&self.buffer.inner, tensor.as_bytes_mut())?;
+                // SAFETY: the device buffer holds valid values of the tensor's datum type.
+                stream
+                    .memcpy_dtoh(&self.buffer.inner, unsafe { tensor.as_bytes_mut_unchecked() })?;
+                stream.synchronize()?;
                 tensor
             };
 
@@ -334,7 +338,9 @@ impl OwnedDeviceTensor for CudaTensor {
 
     fn get_bytes_slice(&self, offset: usize, len: usize) -> Vec<u8> {
         crate::with_cuda_stream(|stream| {
-            Ok(stream.clone_dtoh(&self.buffer.slice(offset..offset + len)).unwrap())
+            let bytes = stream.clone_dtoh(&self.buffer.slice(offset..offset + len)).unwrap();
+            stream.synchronize()?;
+            Ok(bytes)
         })
         .unwrap()
     }

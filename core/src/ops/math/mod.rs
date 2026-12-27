@@ -151,7 +151,12 @@ bin_to_super_type!(mul, Mul,
 bin_to_super_type!(div, Div,
 cost: |dt| tvec!((Cost::Div(dt), 1)),
 declutter: declutter_div,
+eval_in_a: |_a: &mut Tensor, b: &Tensor| -> TractResult<bool> {
+    ensure_exact_divisor_is_not_zero(b)?;
+    Ok(false)
+},
 eval_override: |a:TValue, b: TValue, c_dt: DatumType| -> TractResult<Tensor> {
+    ensure_exact_divisor_is_not_zero(&b)?;
     if
         a.datum_type() == TDim::datum_type() && b.datum_type() == TDim::datum_type() {
             let a = a.to_plain_array_view::<TDim>()?;
@@ -199,6 +204,7 @@ linalg: Div,
 is_commutative: false,
 neutral_element: 1,
 out_of_place: |c:&mut Tensor, a:&Tensor, b: &Tensor| -> TractResult<bool> {
+    ensure_exact_divisor_is_not_zero(b)?;
     if c.datum_type() == TDim::datum_type() &&
         a.datum_type() == TDim::datum_type() && b.datum_type() == TDim::datum_type() {
             let a = a.to_plain_array_view::<TDim>()?;
@@ -223,8 +229,8 @@ out_of_place: |c:&mut Tensor, a:&Tensor, b: &Tensor| -> TractResult<bool> {
 q_op_on_f32: |a: f32, b: f32| a / b,
 // Rust checks division overflow in every profile, not just where overflow-checks is on, so
 // `MIN / -1` panics even in release. Wrap it, as Mul above already does with wrapping_mul, and
-// as onnx.reference and ONNX Runtime both do. A zero divisor still panics; the references
-// disagree on what it should produce, so that is left alone.
+// as onnx.reference and ONNX Runtime both do. A zero integer divisor is refused with an error
+// before this runs: the references disagree on what it should produce.
 [i8, i16, i32, i64, u8, u16, u32, u64] => |c, a, b| *c = a.wrapping_div(*b),
 [f32, f16, f64] => |c, a, b| *c = a.clone() / b
 );
@@ -236,7 +242,12 @@ bin_to_super_type!(divf, DivF,
                    [f32, f16, f64] => |c, a, b| *c = b.clone() / a);
 
 bin_to_super_type!(rem, Rem,
+                                      eval_in_a: |_a: &mut Tensor, b: &Tensor| -> TractResult<bool> {
+                                          ensure_exact_divisor_is_not_zero(b)?;
+                                          Ok(false)
+                                      },
                                       eval_override: |a:TValue, b: TValue, c_dt: DatumType| -> TractResult<Tensor> {
+                                          ensure_exact_divisor_is_not_zero(&b)?;
                                           if
                                               a.datum_type() == TDim::datum_type() && b.datum_type() == TDim::datum_type() {
                                                   let a = a.to_plain_array_view::<TDim>()?;
@@ -255,6 +266,7 @@ bin_to_super_type!(rem, Rem,
                                               }
                                       },
                                       out_of_place: |c:&mut Tensor, a:&Tensor, b: &Tensor| -> TractResult<bool> {
+                                          ensure_exact_divisor_is_not_zero(b)?;
                                           if c.datum_type() == TDim::datum_type() &&
                                               a.datum_type() == TDim::datum_type() && b.datum_type() == TDim::datum_type() {
                                                   let a = a.to_plain_array_view::<TDim>()?;
@@ -472,6 +484,22 @@ fn declutter_mul_const_mul_const(
     Ok(Some(patch))
 }
 
+/// Integer and TDim division and remainder have no value for a zero divisor: refuse it with an
+/// error rather than panic. Float divisors keep IEEE semantics, and quantized ones divide in the
+/// float domain.
+fn ensure_exact_divisor_is_not_zero(b: &Tensor) -> TractResult<()> {
+    let dt = b.datum_type();
+    if dt == TDim::datum_type() {
+        ensure!(!b.to_plain_array_view::<TDim>()?.iter().any(|d| d.is_zero()), "Division by zero");
+    } else if dt.is_integer() && !dt.is_quantized() {
+        ensure!(
+            !b.cast_to::<i64>()?.to_plain_array_view::<i64>()?.iter().any(|d| *d == 0),
+            "Division by zero"
+        );
+    }
+    Ok(())
+}
+
 fn declutter_div(
     _op: &Div,
     model: &TypedModel,
@@ -565,7 +593,7 @@ operating_datum_type: |dt| if dt == TDim::datum_type() { i64::datum_type() } els
 );
 
 element_wise!(exp, Exp,
-[f32] => |_, xs| { Func::Exp.ew_f32()?.run(xs) },
+[f32] => |_, xs| { Func::Exp.ew_f32()?.run(xs); Ok(()) },
 [f16, f64] => |_, xs| {
     xs.iter_mut().for_each(|x| *x = x.exp());
     Ok(())
@@ -575,7 +603,7 @@ validation: Validation::Rounding
 );
 
 element_wise!(ln, Ln,
-[f32] => |_, xs| { Func::Ln.ew_f32()?.run(xs) },
+[f32] => |_, xs| { Func::Ln.ew_f32()?.run(xs); Ok(()) },
 [f16, f64] => |_, xs| {
     xs.iter_mut().for_each(|x| *x = x.ln());
     Ok(())
@@ -756,8 +784,8 @@ element_wise!(sinh, Sinh, [f16, f32, f64] => |_, xs| {
 q: [i8, u8, i32] => f32::sinh);
 
 element_wise!(tanh, Tanh,
- [f16] => |_, xs| { Func::Tanh.ew_f16()?.run(xs) },
- [f32] => |_, xs| { Func::Tanh.ew_f32()?.run(xs) },
+ [f16] => |_, xs| { Func::Tanh.ew_f16()?.run(xs); Ok(()) },
+ [f32] => |_, xs| { Func::Tanh.ew_f32()?.run(xs); Ok(()) },
  [f64] => |_, xs| { xs.iter_mut().for_each(|x| *x = x.tanh()); Ok(()) };
  q: [i8, u8, i32] => f32::tanh;
  cost: |dt| {tvec!((Cost::FMA(dt), 11), (Cost::Div(dt), 1))};
@@ -776,8 +804,7 @@ fn erf_f16_lut() -> &'static [u16; 1 << 16] {
         Func::Erf
             .ew_f32()
             .expect("no erf kernel to build the f16 lookup table with")
-            .run(&mut values)
-            .expect("erf kernel failed on the lookup table domain");
+            .run(&mut values);
         let mut lut = Box::new([0u16; 1 << 16]);
         lut.iter_mut().zip(values).for_each(|(slot, v)| *slot = f16::from_f32(v).to_bits());
         lut
@@ -785,7 +812,7 @@ fn erf_f16_lut() -> &'static [u16; 1 << 16] {
 }
 
 element_wise!(erf, Erf,
- [f32] => |_, xs| { Func::Erf.ew_f32()?.run(xs) },
+ [f32] => |_, xs| { Func::Erf.ew_f32()?.run(xs); Ok(()) },
  [f16] => |_, xs| {
      let lut = erf_f16_lut();
      xs.iter_mut().for_each(|x| *x = f16::from_bits(lut[x.to_bits() as usize]));
@@ -858,6 +885,39 @@ mod tests {
 
     use super::*;
     use ndarray::arr2;
+
+    /// An integer or TDim divisor holding a zero is an error on every evaluation path of Div
+    /// and Rem, never a panic.
+    #[test]
+    fn integer_division_by_zero_is_an_error() -> TractResult<()> {
+        let divisors = [
+            tensor1(&[3i32, 0]),
+            tensor1(&[3i64, 0]),
+            tensor1(&[3u8, 0]),
+            tensor1(&[TDim::from(3), TDim::from(0)]),
+        ];
+        for (op, expected) in [(div(), [2i32, 3]), (rem(), [0, 1])] {
+            for b in &divisors {
+                let a = tensor1(&[6i64, 7]).cast_to_dt(b.datum_type())?.into_owned();
+                let err = op.0.eval(a.clone().into(), b.clone().into(), b.datum_type());
+                assert!(err.is_err(), "{op:?} eval {b:?}");
+                let mut c = a.clone();
+                assert!(
+                    op.0.eval_out_of_place(&mut c, &a, b).is_err(),
+                    "{op:?} out of place {b:?}"
+                );
+                let mut a = a;
+                assert!(op.0.eval_in_a(&mut a, b).is_err(), "{op:?} in a {b:?}");
+            }
+            let found = op.0.eval(
+                tensor1(&[6i32, 7]).into(),
+                tensor1(&[3i32, 2]).into(),
+                i32::datum_type(),
+            )?;
+            assert_eq!(found, tensor1(&expected), "{op:?}");
+        }
+        Ok(())
+    }
 
     // Rust checks integer division and remainder overflow in every profile, not only where
     // overflow-checks is on, so `MIN / -1` panicked even in a release build. These pin the
@@ -952,7 +1012,7 @@ mod tests {
         let all: Vec<f16> = (0..=u16::MAX).map(f16::from_bits).collect();
 
         let mut reference: Vec<f32> = all.iter().map(|x| x.to_f32()).collect();
-        Func::Erf.ew_f32().unwrap().run(&mut reference).unwrap();
+        Func::Erf.ew_f32().unwrap().run(&mut reference);
         let reference: Vec<f16> = reference.into_iter().map(f16::from_f32).collect();
 
         let mut lut = Tensor::from_shape(&[all.len()], &all).unwrap();

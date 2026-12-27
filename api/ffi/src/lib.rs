@@ -1118,9 +1118,22 @@ pub unsafe extern "C" fn tract_tensor_from_bytes(
     wrap(|| unsafe {
         check_not_null!(tensor);
         *tensor = std::ptr::null_mut();
-        let shape = std::slice::from_raw_parts(shape, rank);
-        let len = shape.iter().product::<usize>();
-        let data = std::slice::from_raw_parts(data as *const u8, len * datum_type.size_of());
+        let shape = if rank == 0 {
+            &[]
+        } else {
+            check_not_null!(shape);
+            std::slice::from_raw_parts(shape, rank)
+        };
+        let len = shape
+            .iter()
+            .try_fold(datum_type.size_of(), |acc, &d| acc.checked_mul(d))
+            .context("Tensor byte size overflows usize")?;
+        let data = if len == 0 {
+            &[]
+        } else {
+            check_not_null!(data);
+            std::slice::from_raw_parts(data as *const u8, len)
+        };
         let it = Tensor::from_bytes(datum_type, shape, data)?;
         *tensor = Box::into_raw(Box::new(TractTensor(it)));
         Ok(())
@@ -1813,5 +1826,25 @@ unsafe fn state_run(
             *(outputs.add(i)) = Box::into_raw(Box::new(TractTensor(value)))
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn last_error() -> String {
+        unsafe { CStr::from_ptr(tract_get_last_error()) }.to_string_lossy().into_owned()
+    }
+
+    /// A panic inside a C API call comes back as an error with its message, and the next call on
+    /// the thread works.
+    #[test]
+    fn wrap_reports_a_panic_as_an_error() {
+        assert_eq!(wrap(|| panic!("tract test panic")), TRACT_RESULT::TRACT_RESULT_KO);
+        assert!(last_error().contains("tract panicked: tract test panic"), "{}", last_error());
+        assert_eq!(wrap(|| Ok(())), TRACT_RESULT::TRACT_RESULT_OK);
+        assert_eq!(wrap(|| anyhow::bail!("plain error")), TRACT_RESULT::TRACT_RESULT_KO);
+        assert!(last_error().contains("plain error"), "{}", last_error());
     }
 }

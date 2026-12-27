@@ -37,10 +37,9 @@ fn quantization_axis(node: &NodeProto) -> TractResult<i64> {
 /// Reshapes a per-axis scale or zero point so that it broadcasts along `axis` of a rank `rank`
 /// tensor, as f32.
 fn per_axis_param(param: &Tensor, axis: i64, rank: usize) -> TractResult<Tensor> {
-    let axis = if axis < 0 { axis + rank as i64 } else { axis };
-    ensure!((0..rank as i64).contains(&axis), "quantization axis {axis} out of range");
+    let axis = resolve_axis(axis, rank)?;
     let mut shape = tvec![1; rank];
-    shape[axis as usize] = param.len();
+    shape[axis] = param.len();
     param.cast_to::<f32>()?.into_owned().into_shape(&shape)
 }
 
@@ -279,8 +278,15 @@ impl Expansion for DynamicQuantizeLinear {
 }
 
 fn dynamic_quantize_linear_f32_u8(x: f32, scale: f32, zero_point: u8) -> u8 {
-    (((x / scale).round_ties_even() as i32) + zero_point as i32)
-        .clamp(u8::MIN as i32, u8::MAX as i32) as u8
+    // Next to 1.5 * 2^23 an f32 has no fraction: adding it rounds the ties to even as
+    // `round_ties_even` does, and leaves the integer in the low bits. On x86-64 without SSE4.1, the
+    // default target, `round_ties_even` is a call to libm, and a cast to i32 is not vectorised.
+    const SHIFT: f32 = 12_582_912.;
+    let x = x / scale;
+    // Values further away end up at the same bound of u8. A NaN gives the zero point.
+    let x = if x.is_nan() { 0. } else { x.clamp(-256., 256.) };
+    let rounded = (x + SHIFT).to_bits() as i32 - SHIFT.to_bits() as i32;
+    (rounded + zero_point as i32).clamp(u8::MIN as i32, u8::MAX as i32) as u8
 }
 
 fn dynamic_quantize_linear_u8(scale: f32, zero_point: u8, xs: &[f32], ys: &mut [u8]) {
@@ -523,5 +529,22 @@ mod tests {
             quantized.as_slice_mut().unwrap(),
         );
         assert_eq!(quantized.as_slice().unwrap(), &[0, 254]);
+    }
+
+    #[test]
+    fn dynamic_quantize_linear_matches_round_ties_even() {
+        let steps = (-3000..3000).map(|i| i as f32 / 8.);
+        let far = [f32::MIN, -1e10, 1e10, f32::MAX, f32::INFINITY, f32::NEG_INFINITY, f32::NAN];
+        for x in steps.flat_map(|x| [x.next_down(), x, x.next_up()]).chain(far) {
+            for scale in [1f32, 0.37, 1e-3] {
+                for zero_point in [0u8, 1, 128, 254, 255] {
+                    let expected = (((x / scale).round_ties_even() as i32 as i64)
+                        + zero_point as i64)
+                        .clamp(0, 255) as u8;
+                    let found = dynamic_quantize_linear_f32_u8(x, scale, zero_point);
+                    assert_eq!(found, expected, "{x} / {scale} + {zero_point}");
+                }
+            }
+        }
     }
 }

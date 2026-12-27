@@ -72,7 +72,9 @@ fn header_shape(header: &Header) -> TractResult<TVec<usize>> {
     if header.item_type == 5 {
         let expected_bit_size = len.checked_mul(header.bits_per_item as usize);
         let real_bit_size = header.data_size_bytes as usize * 8;
-        if expected_bit_size.is_none_or(|e| !(real_bit_size - 8 <= e && e <= real_bit_size)) {
+        if expected_bit_size
+            .is_none_or(|e| !(real_bit_size.saturating_sub(8) <= e && e <= real_bit_size))
+        {
             bail!(
                 "Shape and len mismatch: shape:{:?}, bits_per_item:{}, bytes:{} ",
                 shape,
@@ -204,7 +206,7 @@ impl WeightSource for DatPayloadSource {
     fn load(&self, name: &str, dt: DatumType, shape: &[usize]) -> TractResult<Tensor> {
         let mut tensor = Tensor::zero_dt(dt, shape)?;
         self.open()?
-            .read_exact(tensor.as_bytes_mut())
+            .read_exact(tensor.as_bytes_mut()?)
             .with_context(|| format!("Reading {name:?} from {:?}", self.path))?;
         Ok(tensor)
     }
@@ -261,7 +263,7 @@ pub fn read_tensor(mut reader: impl Read) -> TractResult<Tensor> {
                 *value = byte != 0;
             }
         } else {
-            reader.read_exact(plain.as_bytes_mut())?;
+            reader.read_exact(plain.as_bytes_mut()?)?;
         }
         Ok(tensor)
     } else if dt == DatumType::String {

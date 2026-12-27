@@ -9,6 +9,23 @@
 
 For normal usage we recommend adopting the **`tract` facade crate** (the public API at `api/rs`) instead of wiring `tract-core`, `tract-nnef`, `tract-onnx`, `tract-pulse`, `tract-cuda`, `tract-metal`, etc. directly. The facade exposes one stable surface — `nnef()`, `onnx()`, `runtime_for_name("cpu" | "gpu" | "gpu-or-cpu" | "cuda" | "metal" | ...)`, plus `Model`, `Runnable`, `State`, `Tensor`, `TDim`, and a `SetSymbols` transform builder — with all the backends curated behind it. `impl_ndarray_interop!()` (0.23.0-dev.5) keeps `ndarray` interop opt-in without leaking an `ndarray` version into the public API. Downstream code that pinned `tract-core` + `tract-onnx` directly can usually drop those deps in favour of `tract = "0.23"` and `use tract::prelude::*;`. Examples are now organised around this facade — see `examples/onnx-mobilenet-v2`, `examples/nnef-mobilenet-v2`, and `examples/causal_llm`.
 
+# 0.23.13 - unreleased
+
+### Errors instead of panics
+
+- **A malformed model, input or argument returns an error instead of panicking.** This is not a policy change: tract has always meant to be panic-free for whatever a caller controls through the `tract` facade and the C and Python bindings. The rule is now written down (a panic a model file, an input or an argument can trigger is a bug; invariants tract establishes itself stay assertions), and the places that strayed from it are fixed. Loaders now validate what they read:
+  - ONNX: axes from attributes and constant inputs are range-checked, Squeeze and Unsqueeze refuse repeated axes, Pad and opset-1 Slice check the lengths of their pads, starts and ends, and Pow refuses operands with no common type.
+  - NNEF: negative values for unsigned arguments are refused (`concat` or `unstack` with `axis = -1` panicked), and so are out-of-range reshape, pad, conv, unstack and scan arguments and a `.dat` header with no payload.
+  - TFLite: every index the file holds (tensors, buffers, operator codes, operator inputs and outputs) is bounds-checked; axes, pads, slices, strides and filter sizes are range-checked; unsupported paddings and constant types are reported. An omitted optional input (`-1`) is refused.
+  - The inference solver reports an unresolvable shape or value path as an error. <!-- #4050, open -->
+- Facade: `input_name`, `output_name` and the input and output fact accessors with an out-of-range index, `Tensor::from_bytes` with a shape whose byte size overflows (and null pointers in the C `tract_tensor_from_bytes`), and a `FloatPrecision` transform between non-float types return errors.
+- `TDim` sums of constants that would overflow `i64` stay unfolded, and evaluating them returns an error; they panicked in debug builds and wrapped to a wrong dimension in release.
+- `tract-linalg`: `ElementWise::run`, `Reduce::run` and `MapReduce::run` return their result directly instead of a `TractResult` that could not fail. Max and Min reductions and f16 softmax resolve their kernels once per evaluation instead of once per output cell or row. <!-- #4051 and #4052, open -->
+
+### CUDA
+
+- **CUDA runs on Turing cards (compute capability 7.5: T4, RTX 20xx).** Creating a CUDA context failed there, as the flash attention kernels did not compile for sm_75; they now do, with plain loads and stores in place of `cp.async` and two m16n8k8 MMAs in place of each m16n8k16. bf16 kernels stay 8.0 and up. Nothing changes on 8.0 and later. (Contributed by HikmaAI.)
+
 # 0.23.12 - 2026-12-18
 
 **0.21.x reaches its end of life on 2027-03-31.** Until then it gets security fixes only, like 0.22.x; after that date it gets no more releases. Users of 0.21 should move to 0.23. See [SECURITY.md](SECURITY.md) for the supported lines.

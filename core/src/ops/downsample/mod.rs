@@ -111,7 +111,8 @@ impl Downsample {
         let src = input.as_bytes();
         let elems = output.len();
         tract_linalg::multithread::par_chunks_mut(
-            output.as_bytes_mut(),
+            // SAFETY: copies whole rows of a copy type between tensors of that type.
+            unsafe { output.as_bytes_mut_unchecked() },
             row,
             elems,
             |first, chunk| {
@@ -131,6 +132,7 @@ impl Downsample {
 impl TypedOp for Downsample {
     fn output_facts(&self, inputs: &[&TypedFact]) -> TractResult<TVec<TypedFact>> {
         ensure!(self.axis < inputs[0].rank());
+        ensure!(self.stride != 0, "Downsample stride must not be zero");
         ensure!(
             self.modulo == 0 || self.stride > 0,
             "non-zero modulo is only defined with forward strides"

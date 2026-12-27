@@ -145,10 +145,10 @@ pub(crate) unsafe fn cvt_f32_to_f16(src: &[f32], dst: &mut [f16]) {
 
 bail_stub!(aarch64; unsafe fn cvt_f32_to_f16(&[f32], &mut [f16]));
 
-// FCVTL/FCVT are baseline ASIMD, so no target-feature gate is needed.
+/// Sums `src` into an f32 total: sixteen halves per step, widened into four f32 accumulators.
+/// FCVTL and FCVT are baseline ASIMD, so no FP16 extension is needed.
 #[cfg(target_arch = "aarch64")]
-#[inline]
-pub(crate) unsafe fn f16_sum_f32(src: &[f16]) -> f32 {
+pub fn arm64simd_sum_f16_f32(src: &[f16]) -> f32 {
     let n = src.len();
     if n == 0 {
         return 0.0;
@@ -218,6 +218,10 @@ pub(crate) unsafe fn f16_sum_f32(src: &[f16]) -> f32 {
     }
     f32::from_bits(out)
 }
+
+bail_stub!(aarch64; pub fn arm64simd_sum_f16_f32(&[f16]) -> f32);
+
+submit_routine!(aarch64; F16SumF32, SumWide, "arm64simd_sum_f16_f32", arm64simd_sum_f16_f32);
 
 routine_ew_via_f32!(aarch64;
     arm64simd_sigmoid_f16_4n,
@@ -372,8 +376,8 @@ mod silu_f16_agreement {
         let mut lut = all;
         // SAFETY: NEON kernels, which every aarch64 host runs.
         unsafe {
-            arm64simd_silu_f16_4n::ew().run(&mut roundtrip).unwrap();
-            arm64simd_silu_f16_lut_8n::ew().run(&mut lut).unwrap();
+            arm64simd_silu_f16_4n::ew().run(&mut roundtrip);
+            arm64simd_silu_f16_lut_8n::ew().run(&mut lut);
         }
         let mismatch = roundtrip
             .iter()

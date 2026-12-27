@@ -334,12 +334,12 @@ impl InferenceModelInterface for InferenceModel {
     }
 
     fn input_name(&self, id: usize) -> Result<String> {
-        let node = self.0.inputs[id].node;
+        let node = self.0.inputs.get(id).with_context(|| format!("No input #{id}"))?.node;
         Ok(self.0.node(node).name.to_string())
     }
 
     fn output_name(&self, id: usize) -> Result<String> {
-        let outlet = self.0.outputs[id];
+        let outlet = *self.0.outputs.get(id).with_context(|| format!("No output #{id}"))?;
         let label = self.0.outlet_label(outlet);
         Ok(label.unwrap_or(&self.0.node(outlet.node).name).to_string())
     }
@@ -399,12 +399,12 @@ impl ModelInterface for Model {
     }
 
     fn input_name(&self, id: usize) -> Result<String> {
-        let node = self.0.inputs[id].node;
+        let node = self.0.inputs.get(id).with_context(|| format!("No input #{id}"))?.node;
         Ok(self.0.node(node).name.to_string())
     }
 
     fn output_name(&self, id: usize) -> Result<String> {
-        let outlet = self.0.outputs[id];
+        let outlet = *self.0.outputs.get(id).with_context(|| format!("No output #{id}"))?;
         let label = self.0.outlet_label(outlet);
         Ok(label.unwrap_or(&self.0.node(outlet.node).name).to_string())
     }
@@ -588,7 +588,7 @@ impl RunnableInterface for Runnable {
         if let Some(inputs) = inputs {
             let inputs = inputs
                 .into_iter()
-                .map(|v| Ok(v.try_into().unwrap().0.into_tvalue()))
+                .map(|v| Ok(v.try_into().map_err(Into::into)?.0.into_tvalue()))
                 .collect::<TractResult<TVec<_>>>()?;
 
             tract_libcli::profile::profile(
@@ -723,8 +723,11 @@ impl TensorInterface for Tensor {
 
     fn from_bytes(dt: DatumType, shape: &[usize], data: &[u8]) -> Result<Self> {
         let dt = to_internal_dt(dt);
-        let len = shape.iter().product::<usize>() * dt.size_of();
-        anyhow::ensure!(len == data.len());
+        let len = shape
+            .iter()
+            .try_fold(dt.size_of(), |acc, &d| acc.checked_mul(d))
+            .context("Tensor byte size overflows usize")?;
+        anyhow::ensure!(len == data.len(), "Expected {len} bytes, got {}", data.len());
         let tensor = if dt.is::<bool>() {
             let bools: Vec<bool> = data.iter().map(|byte| *byte != 0).collect();
             InternalTensor::from_shape(shape, &bools)?
@@ -1233,4 +1236,89 @@ fn from_internal_dt(it: tract_nnef::prelude::DatumType) -> Result<DatumType> {
             anyhow::bail!("Unsupported DatumType in the public API {:?}", it)
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use tract_core::internal::{
+        EvalContext, EvalOp, Op, StaticName, TractResult, TypedOp, op_as_typed_op, op_out_of_plan,
+        tvec,
+    };
+    use tract_core::model::SpecialOps;
+    use tract_core::ops::math::add;
+
+    /// Panics on a negative input, standing in for a tract bug in an operator.
+    #[derive(Debug, Clone, Hash, PartialEq, Eq)]
+    struct PanicOnNegative;
+
+    impl Op for PanicOnNegative {
+        fn name(&self) -> StaticName {
+            "PanicOnNegative".into()
+        }
+
+        op_as_typed_op!();
+    }
+
+    impl EvalOp for PanicOnNegative {
+        op_out_of_plan!();
+
+        fn eval(&self, _ctx: &EvalContext, inputs: TVec<TValue>) -> TractResult<TVec<TValue>> {
+            let x = inputs[0].to_plain_array_view::<f32>()?;
+            assert!(x.iter().all(|x| *x >= 0.0), "test operator panics on a negative input");
+            Ok(inputs)
+        }
+    }
+
+    impl TypedOp for PanicOnNegative {
+        fn output_facts(&self, inputs: &[&TypedFact]) -> TractResult<TVec<TypedFact>> {
+            Ok(tvec!(inputs[0].without_value()))
+        }
+
+        tract_core::as_op!();
+    }
+
+    fn panicking_model() -> anyhow::Result<Model> {
+        let mut model = TypedModel::default();
+        let x =
+            model.add_source("x", TypedFact::dt_shape(tract_core::prelude::DatumType::F32, [4]))?;
+        let checked = model.wire_node("checked", PanicOnNegative, &[x])?;
+        let one = model.add_const("one", tract_nnef::prelude::tensor1(&[1f32]))?;
+        let y = model.wire_node("y", add(), &[checked[0], one])?;
+        model.select_output_outlets(&y)?;
+        Ok(Model(model))
+    }
+
+    fn input(values: [f32; 4]) -> anyhow::Result<Tensor> {
+        Tensor::from_slice(&[4], &values)
+    }
+
+    /// The C API catches a panic out of a run and hands the runnable back to the caller: a panic
+    /// inside an operator must leave the runnable able to serve the next run.
+    #[test]
+    fn runnable_serves_after_a_panicking_run() -> anyhow::Result<()> {
+        let runnable = panicking_model()?.into_runnable()?;
+        for _ in 0..3 {
+            let caught =
+                catch_unwind(AssertUnwindSafe(|| runnable.run([input([1., -1., 2., 3.])?])));
+            assert!(caught.is_err());
+            let y = runnable.run([input([1., 2., 3., 4.])?])?;
+            assert_eq!(y[0], input([2., 3., 4., 5.])?);
+        }
+        Ok(())
+    }
+
+    /// A state a panicking run was changing is not reusable, and says so with an error.
+    #[test]
+    fn state_refuses_to_run_after_a_panicking_run() -> anyhow::Result<()> {
+        let runnable = panicking_model()?.into_runnable()?;
+        let mut state = runnable.spawn_state()?;
+        let caught = catch_unwind(AssertUnwindSafe(|| state.run([input([1., -1., 2., 3.])?])));
+        assert!(caught.is_err());
+        assert!(state.run([input([1., 2., 3., 4.])?]).is_err());
+        let y = runnable.spawn_state()?.run([input([1., 2., 3., 4.])?])?;
+        assert_eq!(y[0], input([2., 3., 4., 5.])?);
+        Ok(())
+    }
 }
